@@ -71,11 +71,14 @@ Sources/
 Resources/
   Info.plist
   Assets.xcassets           # AppIcon + theme color sets
+ci/
+  screenshots/              # App Store Connect screenshots (iPhone 6.7"/6.9", iPad 13")
+CHANGELOG.md                # release notes (source of App Store "What's New")
 ```
 
 ## Building
 
-Requires Xcode 16+ and [XcodeGen](https://github.com/yonyz/XcodeGen) (`brew install xcodegen`).
+Requires Xcode 16+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
 ```bash
 xcodegen generate
