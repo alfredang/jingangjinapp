@@ -8,6 +8,11 @@ final class SpeechManager: NSObject, ObservableObject {
 
     private let synthesizer = AVSpeechSynthesizer()
 
+    /// The utterance we most recently queued; delegate callbacks for any other
+    /// (stale) utterance are ignored so a cancel from a previous reading can't
+    /// wipe the state of a newly started one.
+    private var currentUtterance: AVSpeechUtterance?
+
     /// Identifier of the passage currently loaded (e.g. "ch-1", "full") so a view
     /// only highlights / toggles when it owns the active utterance.
     @Published private(set) var activeID: String?
@@ -29,11 +34,17 @@ final class SpeechManager: NSObject, ObservableObject {
     func speak(_ text: String, id: String) {
         stop()
         configureSession()
-        activeID = id
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = SpeechManager.chineseVoice
         utterance.rate = Float(rate)
         utterance.postUtteranceDelay = 0.0
+        currentUtterance = utterance
+        // Publish "speaking" immediately (not in didStart) so the stop button
+        // is available even while a long utterance is still being prepared.
+        activeID = id
+        isSpeaking = true
+        isPaused = false
+        spokenRange = nil
         synthesizer.speak(utterance)
     }
 
@@ -48,13 +59,14 @@ final class SpeechManager: NSObject, ObservableObject {
     }
 
     func stop() {
-        if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
-        DispatchQueue.main.async {
-            self.isSpeaking = false
-            self.isPaused = false
-            self.spokenRange = nil
-            self.activeID = nil
-        }
+        currentUtterance = nil
+        synthesizer.stopSpeaking(at: .immediate)
+        // Clear synchronously — an async clear here races with speak() setting
+        // the next passage's state and leaves the UI stuck on "play".
+        isSpeaking = false
+        isPaused = false
+        spokenRange = nil
+        activeID = nil
     }
 
     private func configureSession() {
@@ -75,25 +87,39 @@ final class SpeechManager: NSObject, ObservableObject {
 
 extension SpeechManager: AVSpeechSynthesizerDelegate {
     func speechSynthesizer(_ s: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
-        DispatchQueue.main.async { self.isSpeaking = true; self.isPaused = false }
+        DispatchQueue.main.async {
+            guard utterance === self.currentUtterance else { return }
+            self.isSpeaking = true; self.isPaused = false
+        }
     }
 
     func speechSynthesizer(_ s: AVSpeechSynthesizer,
                            willSpeakRangeOfSpeechString characterRange: NSRange,
                            utterance: AVSpeechUtterance) {
-        DispatchQueue.main.async { self.spokenRange = characterRange }
+        DispatchQueue.main.async {
+            guard utterance === self.currentUtterance else { return }
+            self.spokenRange = characterRange
+        }
     }
 
     func speechSynthesizer(_ s: AVSpeechSynthesizer, didPause utterance: AVSpeechUtterance) {
-        DispatchQueue.main.async { self.isPaused = true }
+        DispatchQueue.main.async {
+            guard utterance === self.currentUtterance else { return }
+            self.isPaused = true
+        }
     }
 
     func speechSynthesizer(_ s: AVSpeechSynthesizer, didContinue utterance: AVSpeechUtterance) {
-        DispatchQueue.main.async { self.isPaused = false }
+        DispatchQueue.main.async {
+            guard utterance === self.currentUtterance else { return }
+            self.isPaused = false
+        }
     }
 
     func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         DispatchQueue.main.async {
+            guard utterance === self.currentUtterance else { return }
+            self.currentUtterance = nil
             self.isSpeaking = false; self.isPaused = false
             self.spokenRange = nil; self.activeID = nil
         }
@@ -101,6 +127,8 @@ extension SpeechManager: AVSpeechSynthesizerDelegate {
 
     func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         DispatchQueue.main.async {
+            guard utterance === self.currentUtterance else { return }
+            self.currentUtterance = nil
             self.isSpeaking = false; self.isPaused = false
             self.spokenRange = nil; self.activeID = nil
         }
